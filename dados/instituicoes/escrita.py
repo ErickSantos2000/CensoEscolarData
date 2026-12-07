@@ -1,14 +1,16 @@
-
 import io
  
 import pandas as pd
 import psycopg
- 
+
+# tabela destino guardado numa constante
 TABELA = "tb_instituicao_ensino"
  
- 
+# "conexao" abre conexão com o banco
+# "lote" dataframe que ira gravar os dados
 def gravar_no_banco(conexao: psycopg.Connection, lote: pd.DataFrame):
     colunas = [
+        # são as colunas que serão preenchidas, na ordem em que serão enviadas
         "no_entidade",
         "co_entidade",
         "no_uf",
@@ -25,11 +27,13 @@ def gravar_no_banco(conexao: psycopg.Connection, lote: pd.DataFrame):
         "qt_mat_eja",
         "qt_mat_esp",
     ]
- 
+
+    # limita o dataframe as colunas especificadas
     lote = lote[colunas]
- 
+
+    # cria um "arquivo" que vive só na memória, sem gravar nada em disco
     buffer = io.StringIO()
-    lote.to_csv(buffer, index=False, header=False)
+    lote.to_csv(buffer, index=False, header=False) # escreve o DataFrame nesse arquivo em formato CSV
     
     comando = f"COPY {TABELA} ({', '.join(colunas)}) FROM STDIN WITH (FORMAT csv)"
  
