@@ -26,6 +26,13 @@ def gravar_no_banco(conexao: psycopg.Connection, lote: pd.DataFrame):
         "qt_mat_prof",
         "qt_mat_eja",
         "qt_mat_esp",
+        "in_internet",
+        "in_biblioteca",
+        "in_lab_informatica",
+        "in_quadra",
+        "in_acessibilidade",
+        "in_agua_potavel",
+        "in_esgoto",
     ]
 
     # limita o dataframe as colunas especificadas

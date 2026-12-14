@@ -65,14 +65,3 @@ def carregar_instituicao_curso(conexao):
         print(f"Ofertas inseridas: {total}")
 
     return total
-
-
-def main():
-    with conectar() as conexao:
-        carregar_instituicoes(conexao)
-        carregar_cursos(conexao)
-        carregar_instituicao_curso(conexao)
-
-
-if __name__ == "__main__":
-    main()

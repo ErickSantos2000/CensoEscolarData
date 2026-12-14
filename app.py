@@ -1,5 +1,4 @@
 import config
-import psycopg
  
 def main():
     with config.conectar() as conexao:
