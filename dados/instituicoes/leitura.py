@@ -1,170 +1,88 @@
 import os
-from pathlib import Path
-
+ 
 import pandas as pd
-
+ 
 ARQUIVO_CSV = "Tabela_Matricula_2025_V2.csv"
 ARQUIVO_ESCOLA_CSV = "Tabela_Escola_2025_V2.csv"
-
 REGIOES = ["Nordeste", "Sudeste"]
-
-COLUNAS_OBRIGATORIAS_ESCOLA = [
-    "CO_ENTIDADE",
-    "NO_REGIAO",
-    "IN_INTERNET",
-    "IN_BIBLIOTECA",
-    "IN_LABORATORIO_INFORMATICA",
-    "IN_QUADRA_ESPORTES",
-    "IN_AGUA_POTAVEL",
-    "IN_ESGOTO_INEXISTENTE",
-]
-
-COLUNAS_INDICADORES = [
-    "IN_INTERNET",
-    "IN_BIBLIOTECA",
-    "IN_LAB_INFORMATICA",
-    "IN_QUADRA",
-    "IN_ACESSIBILIDADE",
-    "IN_AGUA_POTAVEL",
-    "IN_ESGOTO",
-]
-
-
-def _possui_indicador(lote, colunas):
-    valores = lote[colunas].fillna("").apply(
-        lambda coluna: coluna.astype(str).str.strip().eq("1")
-    )
-    return valores.any(axis=1)
-
-
+OPCOES_CSV = {"sep": ";", "encoding": "latin1", "dtype": str}
+ 
+# indicador de saída -> coluna de origem
+COLUNAS_DIRETAS = {
+    "IN_INTERNET": "IN_INTERNET",
+    "IN_BIBLIOTECA": "IN_BIBLIOTECA",
+    "IN_LAB_INFORMATICA": "IN_LABORATORIO_INFORMATICA",
+    "IN_QUADRA": "IN_QUADRA_ESPORTES",
+    "IN_AGUA_POTAVEL": "IN_AGUA_POTAVEL",
+}
+ 
+ 
+def _filtrar(df):
+    df.columns = df.columns.str.strip().str.upper()
+    return df[df["NO_REGIAO"].isin(REGIOES)].copy()
+ 
+ 
 def ler_indicadores_escola(caminho_csv=None):
-    caminho_csv = Path(
-        caminho_csv or os.getenv("CENSO_ESCOLA_CSV") or ARQUIVO_ESCOLA_CSV
-    )
-    if not caminho_csv.is_file():
-        raise FileNotFoundError(f"CSV de escolas não encontrado: {caminho_csv}")
-
-    colunas_csv = pd.read_csv(
-        caminho_csv,
-        sep=";",
-        encoding="latin1",
-        dtype=str,
-        nrows=0,
-    ).columns.str.strip().str.upper().tolist()
-
-    ausentes = [
-        coluna for coluna in COLUNAS_OBRIGATORIAS_ESCOLA
-        if coluna not in colunas_csv
-    ]
+    caminho = caminho_csv or os.getenv("CENSO_ESCOLA_CSV") or ARQUIVO_ESCOLA_CSV
+    colunas = pd.read_csv(caminho, nrows=0, **OPCOES_CSV).columns.str.strip().str.upper()
+ 
+    obrigatorias = ["CO_ENTIDADE", "NO_REGIAO", "IN_ESGOTO_INEXISTENTE",
+                    *COLUNAS_DIRETAS.values()]
+    ausentes = [c for c in obrigatorias if c not in colunas]
     if ausentes:
-        raise ValueError(
-            "O CSV de escolas não contém as colunas necessárias: "
-            + ", ".join(ausentes)
-        )
-
-    colunas_acessibilidade = [
-        coluna for coluna in colunas_csv
-        if coluna.startswith("IN_ACESSIBILIDADE_")
-        and not coluna.endswith("_INEXISTENTE")
+        raise ValueError(f"Colunas ausentes no CSV de escolas: {', '.join(ausentes)}")
+ 
+    grupos = {destino: [origem] for destino, origem in COLUNAS_DIRETAS.items()}
+    grupos["IN_ACESSIBILIDADE"] = [
+        c for c in colunas
+        if c.startswith("IN_ACESSIBILIDADE_") and not c.endswith("_INEXISTENTE")
     ]
-    colunas_esgoto = [
-        coluna for coluna in colunas_csv
-        if coluna.startswith("IN_ESGOTO_")
-        and coluna != "IN_ESGOTO_INEXISTENTE"
+    grupos["IN_AGUA_POTAVEL"] = grupos.pop("IN_AGUA_POTAVEL")  # mantém a ordem original
+    grupos["IN_ESGOTO"] = [
+        c for c in colunas
+        if c.startswith("IN_ESGOTO_") and c != "IN_ESGOTO_INEXISTENTE"
     ]
-    if not colunas_acessibilidade or not colunas_esgoto:
-        raise ValueError(
-            "O CSV de escolas precisa ter colunas de acessibilidade e esgoto."
-        )
-
-    colunas_necessarias = set(COLUNAS_OBRIGATORIAS_ESCOLA)
-    colunas_necessarias.update(colunas_acessibilidade + colunas_esgoto)
-
-    lotes_indicadores = []
-    with pd.read_csv(
-        caminho_csv,
-        sep=";",
-        encoding="latin1",
-        dtype=str,
-        usecols=lambda coluna: coluna.strip().upper() in colunas_necessarias,
-        chunksize=50_000,
-    ) as leitor:
-        for lote in leitor:
-            lote.columns = lote.columns.str.strip().str.upper()
-            lote = lote[lote["NO_REGIAO"].isin(REGIOES)].copy()
-            if lote.empty:
-                continue
-
-            indicadores = pd.DataFrame({
-                "CO_ENTIDADE": lote["CO_ENTIDADE"].str.strip(),
-                "IN_INTERNET": _possui_indicador(lote, ["IN_INTERNET"]),
-                "IN_BIBLIOTECA": _possui_indicador(lote, ["IN_BIBLIOTECA"]),
-                "IN_LAB_INFORMATICA": _possui_indicador(
-                    lote, ["IN_LABORATORIO_INFORMATICA"]
-                ),
-                "IN_QUADRA": _possui_indicador(lote, ["IN_QUADRA_ESPORTES"]),
-                "IN_ACESSIBILIDADE": _possui_indicador(
-                    lote, colunas_acessibilidade
-                ),
-                "IN_AGUA_POTAVEL": _possui_indicador(
-                    lote, ["IN_AGUA_POTAVEL"]
-                ),
-                "IN_ESGOTO": _possui_indicador(lote, colunas_esgoto),
-            })
-            lotes_indicadores.append(indicadores)
-
-    if not lotes_indicadores:
-        return pd.DataFrame(columns=["CO_ENTIDADE", *COLUNAS_INDICADORES])
-
-    indicadores = pd.concat(lotes_indicadores, ignore_index=True)
-    if (
-        indicadores["CO_ENTIDADE"].isna().any()
-        or indicadores["CO_ENTIDADE"].eq("").any()
-    ):
+    if not grupos["IN_ACESSIBILIDADE"] or not grupos["IN_ESGOTO"]:
+        raise ValueError("O CSV de escolas precisa ter colunas de acessibilidade e esgoto.")
+ 
+    usadas = set(obrigatorias).union(*grupos.values())
+    escolas = _filtrar(pd.read_csv(
+        caminho, usecols=lambda c: c.strip().upper() in usadas, **OPCOES_CSV
+    ))
+ 
+    codigos = escolas["CO_ENTIDADE"].str.strip()
+    if codigos.fillna("").eq("").any():
         raise ValueError("O CSV de escolas contém instituição sem CO_ENTIDADE.")
-    if indicadores["CO_ENTIDADE"].duplicated().any():
+    if codigos.duplicated().any():
         raise ValueError("O CSV de escolas contém CO_ENTIDADE duplicado.")
-
-    return indicadores
-
-
+ 
+    # True se qualquer coluna do grupo for "1"
+    return pd.DataFrame({"CO_ENTIDADE": codigos} | {
+        destino: escolas[origens].apply(lambda c: c.str.strip()).eq("1").any(axis=1)
+        for destino, origens in grupos.items()
+    }).reset_index(drop=True)
+ 
+ 
 def ler_csv(caminho_matricula=None, caminho_escola=None):
     indicadores = ler_indicadores_escola(caminho_escola)
-
+ 
     with pd.read_csv(
-        caminho_matricula or ARQUIVO_CSV,
-        sep=";",
-        encoding="latin1",
-        dtype=str,
-        chunksize=50_000,
+        caminho_matricula or ARQUIVO_CSV, chunksize=50_000, **OPCOES_CSV
     ) as leitor:
-        for lote in leitor:
-            lote.columns = lote.columns.str.strip().str.upper()
-
-            # Filtra diretamente pela região presente no CSV
-            lote = lote[lote["NO_REGIAO"].isin(REGIOES)].copy()
-
+        for lote in map(_filtrar, leitor):
             if lote.empty:
                 continue
-
+ 
             lote["CO_ENTIDADE"] = lote["CO_ENTIDADE"].str.strip()
-            lote = lote.merge(
-                indicadores,
-                on="CO_ENTIDADE",
-                how="left",
-                validate="many_to_one",
-                indicator=True,
-            )
-            sem_indicador = lote["_merge"] != "both"
-            if sem_indicador.any():
-                entidades = (
-                    lote.loc[sem_indicador, "CO_ENTIDADE"]
-                    .drop_duplicates()
-                    .head(5)
-                )
+            lote = lote.merge(indicadores, on="CO_ENTIDADE", how="left",
+                              validate="many_to_one", indicator=True)
+ 
+            faltando = lote.loc[lote["_merge"] != "both", "CO_ENTIDADE"].unique()[:5]
+            if len(faltando):
                 raise ValueError(
-                    "Não foram encontrados indicadores no CSV de escolas para "
-                    f"CO_ENTIDADE: {', '.join(entidades)}"
+                    "Sem indicadores no CSV de escolas para CO_ENTIDADE: "
+                    + ", ".join(map(str, faltando))
                 )
-
+ 
             yield lote.drop(columns="_merge")
+ 
